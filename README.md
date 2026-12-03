@@ -2,11 +2,11 @@
 
 **Use your Android devices as extra Windows screens, with touch and optional stereo audio.**
 
-![License](https://img.shields.io/badge/license-MIT-2ea44f) ![Windows](https://img.shields.io/badge/host-Windows%2010%2F11-0078d4) ![Android](https://img.shields.io/badge/viewer-Android%208%2B-3ddc84) ![Release](https://img.shields.io/github/v/release/Lostepic/OpenDesk)
+![License](https://img.shields.io/badge/license-MIT-2ea44f) ![Windows](https://img.shields.io/badge/host-Windows%2010%2F11-0078d4) ![Android](https://img.shields.io/badge/viewer-Android%208%2B-3ddc84) [![Release v0.9.0](https://img.shields.io/badge/release-v0.9.0-2ea44f)](https://github.com/Lostepic/OpenDesk/releases/tag/v0.9.0)
 
 OpenDesk extends your Windows desktop to Android devices over your local network. It is free, open source, and works without an account or cloud service. The Windows host uses the separately installed open-source Virtual Display Driver to create up to two independent displays.
 
-![OpenDesk 0.9.0 Windows dashboard with live previews of a Show 5 and a Show 8 using sample desktops](docs/images/windows-host.png)
+![OpenDesk 0.9.0 Windows dashboard with live previews of a Show 5 and a Show 8 using sample desktops](https://raw.githubusercontent.com/Lostepic/OpenDesk/b0d98ef7aa0319820010612d66f6bf6b77eb6657/docs/images/windows-host.png)
 
 ## Why OpenDesk?
 
@@ -42,7 +42,7 @@ Select a display card to see its stream and change its audio or touch settings. 
 
 **Draw delay** estimates the time from the start of Windows capture to the Android viewer’s next rendering opportunity after decoding the image. It includes encoding, transmission, decoding and the feedback packet’s return trip. Physical panel scanout adds further delay. The value clears when the viewer stops drawing fresh frames.
 
-![Selectable Echo Show cards with example desktop previews](docs/images/connected-devices.png)
+![Selectable Echo Show cards with example desktop previews](https://raw.githubusercontent.com/Lostepic/OpenDesk/b0d98ef7aa0319820010612d66f6bf6b77eb6657/docs/images/connected-devices.png)
 
 ## Getting started
 
