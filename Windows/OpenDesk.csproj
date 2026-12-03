@@ -6,13 +6,15 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.7.4</Version>
+    <Version>0.9.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyTitle>OpenDesk</AssemblyTitle>
     <Description>Share a Windows display with a browser on your local network.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="NAudio.Wasapi" Version="2.4.0" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <None Update="licenses/NAudio.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <EmbeddedResource Include="Viewer/*" />
   </ItemGroup>
 </Project>

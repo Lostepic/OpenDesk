@@ -17,11 +17,13 @@
       <span id="peer" hidden></span>
       <span id="resolution" hidden></span>
     </div>
+    <button id="start-audio" type="button" hidden>Enable sound</button>
     <button id="fullscreen" type="button" hidden>Full screen</button>
     <button id="disconnect" type="button" hidden>Disconnect</button>
   </header>
   <button id="reveal-controls" type="button" hidden>Show controls</button>
   <main id="stage">
+    <canvas id="bitmap-frame" class="display-frame" role="img" aria-label="Shared Windows display" hidden></canvas>
     <img class="display-frame" alt="Shared Windows display" hidden>
     <img class="display-frame" alt="Shared Windows display" hidden>
     <div id="notice" class="notice">

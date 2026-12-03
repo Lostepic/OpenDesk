@@ -24,6 +24,12 @@ internal sealed class ViewerPreferences
     }
 
     internal string HostId => settings.HostId;
+    internal string? AudioParent
+    {
+        get => settings.AudioParent;
+        set { settings.AudioParent = value; Save(); }
+    }
+
     internal Viewer? Find(string key) => settings.Viewers.GetValueOrDefault(Hash(key));
 
     internal Viewer Approve(string key)
@@ -38,6 +44,11 @@ internal sealed class ViewerPreferences
 
     internal void Save()
     {
+        lock (settings) WriteSettings();
+    }
+
+    private void WriteSettings()
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         string temp = file + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(settings));
@@ -49,11 +60,16 @@ internal sealed class ViewerPreferences
     private sealed class Settings
     {
         public string HostId { get; set; } = Guid.NewGuid().ToString("N");
-        public Dictionary<string, Viewer> Viewers { get; set; } = new(StringComparer.Ordinal);
+        public string? AudioParent { get; set; }
+        public System.Collections.Concurrent.ConcurrentDictionary<string, Viewer> Viewers { get; set; } = new(StringComparer.Ordinal);
     }
 
     internal sealed class Viewer
     {
+        private volatile bool touchEnabled = true;
+        public bool TouchEnabled { get => touchEnabled; set => touchEnabled = value; }
+        private volatile bool mirrorAudio;
+        public bool MirrorAudio { get => mirrorAudio; set => mirrorAudio = value; }
         public uint? MonitorId { get; set; }
         public Position? Layout { get; set; }
         public bool Paused { get; set; }

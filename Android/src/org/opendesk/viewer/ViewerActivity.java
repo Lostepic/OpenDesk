@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
+import android.net.wifi.WifiManager;
 import android.webkit.SslErrorHandler;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
@@ -77,6 +78,10 @@ public final class ViewerActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable retry = this::tryReconnect;
     private WebView viewer;
+    private WifiManager.WifiLock streamWifi;
+    private boolean viewerReady;
+    private MirrorPlayback playback;
+    private boolean audioWanted;
     private String lastAddress;
     private String hostId;
     private String activeInvite;
@@ -92,6 +97,12 @@ public final class ViewerActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        WifiManager wifi = (WifiManager)getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        if (wifi != null) {
+            streamWifi = wifi.createWifiLock(Build.VERSION.SDK_INT >= 29 ?
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "OpenDeskStream");
+            streamWifi.setReferenceCounted(false);
+        }
         getWindow().setStatusBarColor(BACKGROUND);
         getWindow().setNavigationBarColor(BACKGROUND);
         lastAddress = getPreferences(MODE_PRIVATE).getString("address", "");
@@ -393,6 +404,7 @@ public final class ViewerActivity extends Activity {
     }
 
     private void openViewer(String invite) {
+        if (viewer != null) closeViewer();
         ++screen;
         waiting = false;
         main.removeCallbacks(retry);
@@ -406,6 +418,17 @@ public final class ViewerActivity extends Activity {
         settings.setSupportZoom(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        browser.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public void setEnabled(boolean enabled) {
+                main.post(() -> {
+                    if (viewer != browser || !invite.equals(activeInvite)) return;
+                    audioWanted = enabled;
+                    updateAudio();
+                });
+            }
+        }, "OpenDeskAudio");
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         CookieManager.getInstance().setAcceptCookie(false);
 
@@ -459,8 +482,11 @@ public final class ViewerActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 if (viewer == browser && invite.equals(url)) {
                     browser.evaluateJavascript("Boolean(document.querySelector('#disconnect:not([hidden])'))", result -> {
-                        if (viewer == browser && "true".equals(result))
+                        if (viewer == browser && "true".equals(result)) {
+                            viewerReady = true;
+                            updateStreamWifi();
                             back.setVisibility(View.GONE);
+                        }
                     });
                 }
             }
@@ -508,12 +534,16 @@ public final class ViewerActivity extends Activity {
     protected void onStart() {
         super.onStart();
         foreground = true;
+        updateStreamWifi();
+        updateAudio();
         scheduleReconnect(0);
     }
 
     @Override
     protected void onStop() {
         foreground = false;
+        updateStreamWifi();
+        updateAudio();
         main.removeCallbacks(retry);
         super.onStop();
     }
@@ -555,7 +585,42 @@ public final class ViewerActivity extends Activity {
         super.onDestroy();
     }
 
+    private void updateStreamWifi() {
+        if (streamWifi == null) return;
+        try {
+            if (foreground && viewerReady) {
+                if (!streamWifi.isHeld()) streamWifi.acquire();
+            } else if (streamWifi.isHeld()) {
+                streamWifi.release();
+            }
+        } catch (SecurityException ignored) {
+            // Some Android builds restrict Wi-Fi performance locks; keep streaming on the available network.
+        }
+    }
+
+    private void updateAudio() {
+        if (!audioWanted || !foreground || viewer == null || activeInvite == null) {
+            if (playback != null) playback.close();
+            playback = null;
+        } else if (playback == null) {
+            Uri invite = Uri.parse(activeInvite);
+            if (!validInvite(activeInvite, lastAddress)) return;
+            playback = new MirrorPlayback(this, () -> {
+                HttpsURLConnection request = tlsConnection(invite.getHost(), invite.getPort(), "/audio", null);
+                request.setInstanceFollowRedirects(false);
+                request.setRequestProperty("Origin", "https://" + invite.getAuthority());
+                request.setRequestProperty("X-OpenDesk-Key", invite.getFragment());
+                return request;
+            });
+            playback.start();
+        }
+    }
+
     private void closeViewer() {
+        viewerReady = false;
+        updateStreamWifi();
+        audioWanted = false;
+        updateAudio();
         if (viewer == null) return;
         WebView browser = viewer;
         viewer = null;
@@ -744,6 +809,10 @@ public final class ViewerActivity extends Activity {
     }
 
     private HttpsURLConnection tlsConnection(String address, String path, CertificateObserver observer) throws java.io.IOException {
+        return tlsConnection(address, DISCOVERY_PORT, path, observer);
+    }
+
+    private HttpsURLConnection tlsConnection(String address, int port, String path, CertificateObserver observer) throws java.io.IOException {
         final String pin = certificatePin;
         if (observer == null && !validPin(pin)) throw new java.io.IOException("A PC fingerprint is required.");
         try {
@@ -771,7 +840,7 @@ public final class ViewerActivity extends Activity {
                 }
             } }, null);
             HttpsURLConnection request = (HttpsURLConnection) new URL("https://" + address + ":" +
-                DISCOVERY_PORT + path).openConnection(java.net.Proxy.NO_PROXY);
+                port + path).openConnection(java.net.Proxy.NO_PROXY);
             request.setSSLSocketFactory(context.getSocketFactory());
             // The manually verified fingerprint identifies the host across LAN address changes.
             request.setHostnameVerifier((hostname, session) -> address.equals(hostname));

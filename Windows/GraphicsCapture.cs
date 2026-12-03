@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
+using System.Drawing.Imaging;
 using PropertyType = Windows.Foundation.PropertyType;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
@@ -21,9 +23,16 @@ internal sealed class GraphicsCapture : IDisposable
     private readonly byte[] previousPixels;
     private int frameRate;
     private volatile bool closed;
+    private readonly Action wakeCapture;
+    private readonly EncoderParameters jpegParameters = new(1);
+    private readonly MemoryStream jpegBuffer = new();
+    private long nextReadback;
+    private bool nativeSizeEncoderAvailable = true;
+    internal bool SignalsFrames => reportsDirtyRegions;
 
-    internal GraphicsCapture(DisplayChoice display, StreamProfile profile)
+    internal GraphicsCapture(DisplayChoice display, StreamProfile profile, Action wakeCapture)
     {
+        this.wakeCapture = wakeCapture;
         this.profile = profile;
         Rectangle bounds = display.Bounds;
         previousPixels = GC.AllocateUninitializedArray<byte>(checked(bounds.Width * bounds.Height * 4));
@@ -54,11 +63,13 @@ internal sealed class GraphicsCapture : IDisposable
                     {
                         session.DirtyRegionMode = GraphicsCaptureDirtyRegionMode.ReportOnly;
                         SetFrameRate(profile.Fps);
+                        pool.FrameArrived += OnFrameArrived;
                     }
                     item.Closed += OnItemClosed;
                     try { session.StartCapture(); }
                     catch
                     {
+                        if (reportsDirtyRegions) pool.FrameArrived -= OnFrameArrived;
                         item.Closed -= OnItemClosed;
                         throw;
                     }
@@ -80,9 +91,19 @@ internal sealed class GraphicsCapture : IDisposable
             device.Dispose();
             throw;
         }
+        jpegParameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, profile.Quality);
     }
 
     internal async Task<byte[]?> GrabAsync(bool requireFrame)
+    {
+        using var bitmap = await CopyNewestAsync(requireFrame);
+        if (bitmap is null || !ReadPixels(bitmap, requireFrame, out byte[]? jpeg))
+            return null;
+
+        return jpeg ?? await EncodeAsync(bitmap);
+    }
+
+    private async Task<SoftwareBitmap?> CopyNewestAsync(bool requireFrame)
     {
         if (closed)
             throw new InvalidOperationException("Windows closed the capture source.");
@@ -90,16 +111,29 @@ internal sealed class GraphicsCapture : IDisposable
         using var first = pool.TryGetNextFrame();
         if (first is null)
             return null;
+        if (SignalsFrames && frameRate >= 45)
+        {
+            // Give WGC enough headroom to deliver the next refresh. Pace expensive readbacks
+            // here instead, allowing 2 ms of refresh jitter against a cumulative deadline.
+            long now = Stopwatch.GetTimestamp();
+            long early = nextReadback - now;
+            long slack = Stopwatch.Frequency / 500;
+            if (early > slack)
+                await Task.Delay(TimeSpan.FromSeconds((double)early / Stopwatch.Frequency));
+            nextReadback = Math.Max(Stopwatch.GetTimestamp() - slack, nextReadback) + Stopwatch.Frequency / frameRate;
+        }
         using var second = pool.TryGetNextFrame();
         var frame = second ?? first;
         if (!requireFrame && reportsDirtyRegions && first.DirtyRegions.Count == 0 &&
             (second is null || second.DirtyRegions.Count == 0))
             return null;
 
-        using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Ignore);
-        if (!PixelsChanged(bitmap, requireFrame))
-            return null;
+        // Return the frame-pool surfaces to Windows as soon as the readback finishes.
+        return await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Ignore);
+    }
 
+    private async Task<byte[]> EncodeAsync(SoftwareBitmap bitmap)
+    {
         using var stream = new InMemoryRandomAccessStream();
         var options = new BitmapPropertySet
         {
@@ -129,12 +163,14 @@ internal sealed class GraphicsCapture : IDisposable
     {
         if (!reportsDirtyRegions || fps == frameRate)
             return;
-        session.MinUpdateInterval = TimeSpan.FromSeconds(1.0 / fps);
+        session.MinUpdateInterval = TimeSpan.FromSeconds((fps >= 45 ? 0.6 : 1.0) / fps);
+        nextReadback = 0;
         frameRate = fps;
     }
 
-    private unsafe bool PixelsChanged(SoftwareBitmap bitmap, bool first)
+    private unsafe bool ReadPixels(SoftwareBitmap bitmap, bool first, out byte[]? jpeg)
     {
+        jpeg = null;
         using var buffer = bitmap.LockBuffer(BitmapBufferAccessMode.Read);
         var plane = buffer.GetPlaneDescription(0);
         using var reference = buffer.CreateReference();
@@ -157,18 +193,40 @@ internal sealed class GraphicsCapture : IDisposable
                 changed = true;
             }
         }
+        if (changed && nativeSizeEncoderAvailable && bitmap.PixelWidth <= profile.MaxWidth && height <= profile.MaxHeight)
+        {
+            // Encode at panel resolution directly from the locked BGRA surface. The scaled
+            // path uses WIC for its bitmap transform.
+            try
+            {
+                using var source = new Bitmap(bitmap.PixelWidth, height, plane.Stride, PixelFormat.Format32bppRgb,
+                    (nint)(pixels + plane.StartIndex));
+                jpegBuffer.SetLength(0);
+                source.Save(jpegBuffer, DesktopCapture.Jpeg, jpegParameters);
+                jpeg = jpegBuffer.ToArray();
+            }
+            catch (Exception error) when (error is ExternalException or ArgumentException)
+            {
+                nativeSizeEncoderAvailable = false;
+            }
+        }
         return changed;
     }
 
     public void Dispose()
     {
+        if (reportsDirtyRegions) pool.FrameArrived -= OnFrameArrived;
         item.Closed -= OnItemClosed;
         session.Dispose();
         pool.Dispose();
         device.Dispose();
+        jpegParameters.Dispose();
+        jpegBuffer.Dispose();
     }
 
     private void OnItemClosed(GraphicsCaptureItem sender, object args) => closed = true;
+
+    private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args) => wakeCapture();
 
     private static GraphicsCaptureItem CreateItem(nint monitor)
     {

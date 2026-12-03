@@ -41,13 +41,14 @@ internal sealed record StreamProfile(string Name, int MaxWidth, int MaxHeight, i
     [
         new("Low bandwidth · up to 960 × 600 · 24 fps", 960, 600, 24, 67),
         new("Balanced · up to 1600 × 1000 · 45 fps", 1600, 1000, 45, 82),
+        new("LAN · up to 1280 × 800 · 60 fps", 1280, 800, 60, 76),
         new("Sharp · up to 1920 × 1200 · 60 fps", 1920, 1200, 60, 89)
     ];
 }
 
 internal sealed class DesktopCapture : IDisposable
 {
-    private static readonly ImageCodecInfo Jpeg = ImageCodecInfo.GetImageEncoders()
+    internal static readonly ImageCodecInfo Jpeg = ImageCodecInfo.GetImageEncoders()
         .Single(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
 
     private readonly Bitmap source;

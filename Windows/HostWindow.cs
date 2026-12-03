@@ -7,17 +7,25 @@ namespace OpenDesk;
 
 internal sealed class HostWindow : Form
 {
-    private static readonly Color Ink = Color.FromArgb(222, 235, 235);
-    private static readonly Color Muted = Color.FromArgb(162, 185, 186);
-    private static readonly Color Surface = Color.FromArgb(30, 47, 52);
-    private static readonly Color Mint = Color.FromArgb(138, 239, 207);
-    private static readonly Color Card = Color.FromArgb(23, 38, 43);
-    private static readonly Color Line = Color.FromArgb(52, 71, 75);
+    private static readonly Color Ink = Color.FromArgb(241, 241, 249);
+    private static readonly Color Muted = Color.FromArgb(170, 173, 191);
+    private static readonly Color Surface = Color.FromArgb(42, 45, 60);
+    private static readonly Color Mint = Color.FromArgb(186, 174, 255);
+    private static readonly Color Card = Color.FromArgb(29, 32, 44);
+    private static readonly Color Line = Color.FromArgb(62, 66, 83);
     private const string RepositoryUrl = "https://github.com/Lostepic/OpenDesk";
 
     private readonly ComboBox displays = Picker("Display");
     private readonly ComboBox networks = Picker("Network adapter");
     private readonly ComboBox profiles = Picker("Stream quality");
+    private readonly ComboBox audioOutputs = Picker("Parent playback device");
+    private readonly CheckBox mirrorSound = new()
+    {
+        Text = "Mirror PC audio on this display", AutoSize = true, Enabled = false,
+        ForeColor = Ink, Margin = new Padding(0, 4, 0, 6)
+    };
+    private readonly Label audioStatus = TextLabel("", Muted);
+    private bool updatingAudio;
     private readonly Button share = ActionButton("Start sharing", primary: true);
     private readonly Button detect = ActionButton("Refresh");
     private readonly Button copy = ActionButton("Copy link");
@@ -27,12 +35,17 @@ internal sealed class HostWindow : Form
         Text = "Allow touch control from approved viewers", Checked = true, AutoSize = true,
         ForeColor = Ink, Margin = new Padding(0, 4, 0, 6)
     };
-    private readonly ListBox deviceList = new()
+    private readonly DisplayCard[] deviceCards = [new(), new()];
+    private readonly Label emptyDevices = TextLabel("Open the Android viewer and select this PC to connect a display.", Muted);
+    private readonly Label selectedDetails = TextLabel("", Muted);
+    private readonly Label selectedMetrics = TextLabel("", Mint);
+    private readonly CheckBox selectedTouch = new()
     {
-        AccessibleName = "Connected devices", Dock = DockStyle.Fill, IntegralHeight = false,
-        BackColor = Surface, ForeColor = Ink, BorderStyle = BorderStyle.FixedSingle,
-        Margin = new Padding(0, 4, 10, 0)
+        Text = "Allow touch on this display", AutoSize = true, ForeColor = Ink, Margin = new Padding(0, 6, 12, 6)
     };
+    private Guid? selectedId;
+    private bool updatingCards;
+    private ConnectedDevice? SelectedDevice => deviceCards.Select(card => card.Device).FirstOrDefault(d => d?.Id == selectedId && d is not null);
     private readonly TextBox invite = new()
     {
         AccessibleName = "Viewer link", Dock = DockStyle.Fill, ReadOnly = true,
@@ -48,7 +61,7 @@ internal sealed class HostWindow : Form
     private bool switchingNetwork;
     private bool disconnecting;
     private volatile bool touchAllowed = true;
-    private volatile StreamProfile selectedProfile = StreamProfile.All[1];
+    private volatile StreamProfile selectedProfile = StreamProfile.All[2];
     private bool refreshing;
     private bool changing;
     private bool closeRequested;
@@ -58,12 +71,12 @@ internal sealed class HostWindow : Form
     internal HostWindow()
     {
         Text = "OpenDesk";
-        BackColor = Color.FromArgb(16, 30, 34);
+        BackColor = Color.FromArgb(19, 21, 30);
         ForeColor = Ink;
         Font = new Font("Segoe UI", 10F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(680, 830);
-        MinimumSize = new Size(560, 625);
+        ClientSize = new Size(812, Math.Min(790, Math.Max(590, Screen.PrimaryScreen!.WorkingArea.Height - 90)));
+        MinimumSize = new Size(580, 465);
         StartPosition = FormStartPosition.CenterScreen;
 
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
@@ -83,13 +96,56 @@ internal sealed class HostWindow : Form
         scroll.Controls.Add(body);
         layout.Controls.Add(CreateFooter(), 0, 1);
         var title = TextLabel("OpenDesk", Ink);
-        title.Font = new Font("Segoe UI", 29F, FontStyle.Bold);
+        title.Font = new Font("Segoe UI", 27F, FontStyle.Bold);
         body.Controls.Add(title);
-        var devicesCard = Section(body, "Android displays");
-        deviceStatus.Margin = new Padding(0, 1, 0, 5);
-        devicesCard.Controls.Add(deviceStatus);
-        devicesCard.Controls.Add(WithButton(deviceList, disconnect, "Connected devices", fieldHeight: 64));
-        devicesCard.Controls.Add(touchControl);
+        deviceStatus.Margin = new Padding(2, 1, 0, 12);
+        body.Controls.Add(deviceStatus);
+        var displaysTab = ActionButton("Displays");
+        var connectionTab = ActionButton("Connection");
+        var browserTab = ActionButton("Browser sharing");
+        body.Controls.Add(ButtonRow(displaysTab, connectionTab, browserTab));
+        var displayPage = AddPage(body);
+        var connectionPage = AddPage(body);
+        var browserPage = AddPage(body);
+        var devicesCard = Section(displayPage, "Connected displays", canvas: true);
+        var cards = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, Height = 210, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 6, 0, 0),
+            AccessibleName = "Connected devices"
+        };
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        cards.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        for (int i = 0; i < deviceCards.Length; i++)
+        {
+            var card = deviceCards[i];
+            card.Margin = i == 0 ? new Padding(0, 0, 6, 0) : new Padding(6, 0, 0, 0);
+            cards.Controls.Add(card, i, 0);
+            card.Visible = false;
+            card.CheckedChanged += (_, _) =>
+            {
+                if (updatingCards || !card.Checked || card.Device is null) return;
+                selectedId = card.Device.Id;
+                UpdateDisconnectButton();
+            };
+        }
+        emptyDevices.Margin = new Padding(0, 20, 0, 20);
+        devicesCard.Controls.Add(cards);
+        devicesCard.Controls.Add(emptyDevices);
+        cards.Visible = false;
+        var controlsCard = Section(displayPage, "Display controls");
+        controlsCard.Controls.Add(selectedDetails);
+        selectedMetrics.Margin = new Padding(0, 4, 0, 7);
+        controlsCard.Controls.Add(selectedMetrics);
+        controlsCard.Controls.Add(selectedTouch);
+        controlsCard.Controls.Add(mirrorSound);
+        controlsCard.Controls.Add(ButtonRow(disconnect));
+        selectedTouch.CheckedChanged += (_, _) =>
+        {
+            if (updatingAudio || SelectedDevice is not { } device) return;
+            devices?.SetTouch(device.Id, selectedTouch.Checked);
+            UpdateDeviceList();
+        };
 
         var settings = ActionButton("Display settings");
         settings.Click += (_, _) => OpenDisplaySettings();
@@ -102,7 +158,29 @@ internal sealed class HostWindow : Form
             "Pair Android viewer");
         devicesCard.Controls.Add(ButtonRow(fingerprint, settings));
 
-        var networkCard = Section(body, "Connection settings");
+        var audioCard = Section(connectionPage, "Audio mirroring");
+        var refreshAudio = ActionButton("Refresh outputs");
+        audioCard.Controls.Add(WithButton(audioOutputs, refreshAudio, "Parent playback device"));
+        audioCard.Controls.Add(audioStatus);
+        refreshAudio.Click += (_, _) => RefreshAudioOutputs();
+        audioOutputs.SelectedIndexChanged += (_, _) =>
+        {
+            if (!updatingAudio && audioOutputs.SelectedItem is AudioOutput output)
+            {
+                devices?.Audio.SetParent(output.Id);
+                UpdateDisconnectButton();
+            }
+        };
+        mirrorSound.CheckedChanged += (_, _) =>
+        {
+            if (!updatingAudio && SelectedDevice is ConnectedDevice device)
+            {
+                devices?.SetAudio(device.Id, mirrorSound.Checked);
+                UpdateDeviceList();
+            }
+        };
+
+        var networkCard = Section(connectionPage, "Connection settings");
         var connectionFields = new TableLayoutPanel
         {
             AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty, ColumnCount = 2
@@ -114,16 +192,39 @@ internal sealed class HostWindow : Form
         connectionFields.Controls.Add(adapter, 0, 0);
         connectionFields.Controls.Add(WithButton(profiles, null, "Stream quality"), 1, 0);
         networkCard.Controls.Add(connectionFields);
+        networkCard.Controls.Add(touchControl);
 
-        var browserCard = Section(body, "Browser sharing");
+        var browserCard = Section(browserPage, "Browser sharing");
         browserCard.Controls.Add(WithButton(displays, detect, "Display"));
         browserCard.Controls.Add(ButtonRow(share));
         status.Margin = new Padding(0, 6, 0, 0);
         browserCard.Controls.Add(status);
         browserCard.Controls.Add(WithButton(invite, copy, "Viewer link"));
 
+        var tabs = new[] { displaysTab, connectionTab, browserTab };
+        var pages = new[] { displayPage, connectionPage, browserPage };
+        void SelectPage(int index)
+        {
+            body.SuspendLayout();
+            for (int i = 0; i < pages.Length; i++)
+            {
+                bool selected = i == index;
+                pages[i].Visible = selected;
+                tabs[i].BackColor = selected ? Mint : Surface;
+                tabs[i].ForeColor = selected ? BackColor : Ink;
+                tabs[i].FlatAppearance.MouseOverBackColor = selected ? Color.FromArgb(207, 198, 255) : Line;
+            }
+            body.ResumeLayout(true);
+            scroll.AutoScrollPosition = Point.Empty;
+        }
+        for (int i = 0; i < tabs.Length; i++)
+        {
+            int index = i;
+            tabs[i].Click += (_, _) => SelectPage(index);
+        }
+        SelectPage(0);
         profiles.Items.AddRange(StreamProfile.All);
-        profiles.SelectedIndex = 1;
+        profiles.SelectedItem = selectedProfile;
         profiles.SelectedIndexChanged += (_, _) =>
         {
             if (profiles.SelectedItem is StreamProfile profile) selectedProfile = profile;
@@ -137,8 +238,11 @@ internal sealed class HostWindow : Form
         Shown += async (_, _) => await StartDeviceDiscoveryAsync();
         share.Click += async (_, _) => await ToggleAsync();
         disconnect.Click += async (_, _) => await DisconnectDeviceAsync();
-        touchControl.CheckedChanged += (_, _) => touchAllowed = touchControl.Checked;
-        deviceList.SelectedIndexChanged += (_, _) => UpdateDisconnectButton();
+        touchControl.CheckedChanged += (_, _) =>
+        {
+            touchAllowed = touchControl.Checked;
+            UpdateDisconnectButton();
+        };
         copy.Click += (_, _) =>
         {
             if (session is null)
@@ -192,24 +296,36 @@ internal sealed class HostWindow : Form
                 ? $"LAN viewers · {live} connected · {network.Address}"
                 : devices.TopologyError ?? $"Ready for LAN viewers · {network.Address}";
         }
-        if (deviceList.Items.Cast<ConnectedDevice>().SequenceEqual(connected))
-            return;
-
-        Guid? selected = (deviceList.SelectedItem as ConnectedDevice)?.Id;
-        deviceList.BeginUpdate();
-        deviceList.Items.Clear();
-        deviceList.Items.AddRange(connected);
-        if (selected is not null)
-            deviceList.SelectedIndex = Array.FindIndex(connected, device => device.Id == selected);
-        else if (connected.Length == 1)
-            deviceList.SelectedIndex = 0;
-        deviceList.EndUpdate();
+        if (devices?.Audio.Error is { } audioError)
+            audioStatus.Text = audioError;
+        else if (audioOutputs.SelectedIndex >= 0)
+            audioStatus.Text = "Audio plays on this Windows output and each enabled Show.";
+        Array.Sort(connected, (a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        if (!connected.Any(d => d.Id == selectedId))
+            selectedId = connected.FirstOrDefault()?.Id;
+        updatingCards = true;
+        try
+        {
+            deviceCards[0].Parent!.Visible = connected.Length > 0;
+            emptyDevices.Visible = connected.Length == 0;
+            for (int i = 0; i < deviceCards.Length; i++)
+            {
+                var card = deviceCards[i];
+                var device = i < connected.Length ? connected[i] : null;
+                card.SetDevice(device);
+                card.Visible = device is not null;
+                card.Checked = device is not null && device.Id == selectedId;
+                if (Visible && WindowState != FormWindowState.Minimized && card.Visible && devices is not null)
+                    card.RefreshPreview(devices);
+            }
+        }
+        finally { updatingCards = false; }
         UpdateDisconnectButton();
     }
 
     private async Task DisconnectDeviceAsync()
     {
-        if (!disconnect.Enabled || devices is not { } current || deviceList.SelectedItem is not ConnectedDevice device)
+        if (!disconnect.Enabled || devices is not { } current || SelectedDevice is not ConnectedDevice device)
             return;
         disconnecting = true;
         UpdateDisconnectButton();
@@ -225,8 +341,53 @@ internal sealed class HostWindow : Form
         }
     }
 
-    private void UpdateDisconnectButton() =>
-        disconnect.Enabled = !switchingNetwork && !disconnecting && !locked && deviceList.SelectedIndex >= 0;
+    private void UpdateDisconnectButton()
+    {
+        var device = SelectedDevice;
+        selectedDetails.Text = device is null ? "No display selected" : $"{device.Name}   ·   {device.Address}";
+        if (device is not null)
+        {
+            string fps = device.DisplayedFps < 0 ? "—" : device.DisplayedFps.ToString();
+            string delay = device.DrawDelayMs < 0 ? "—" : $"{device.DrawDelayMs} ms";
+            string audio = device.AudioStreaming ? "Audio streaming" : device.MirrorAudio ? "Audio waiting" : "Audio off";
+            selectedMetrics.Text = $"{fps} FPS    ·    Draw delay {delay}    ·    {audio}";
+        }
+        selectedMetrics.Visible = device is not null;
+        disconnect.Enabled = !switchingNetwork && !disconnecting && !locked && device is not null;
+        updatingAudio = true;
+        mirrorSound.Enabled = disconnect.Enabled && (device!.MirrorAudio || audioOutputs.SelectedIndex >= 0);
+        mirrorSound.Checked = device?.MirrorAudio == true;
+        selectedTouch.Enabled = disconnect.Enabled && touchAllowed;
+        selectedTouch.Checked = touchAllowed && device?.TouchEnabled == true;
+        selectedTouch.Text = touchAllowed ? "Allow touch on this display" : "Touch disabled in Connection";
+        updatingAudio = false;
+    }
+
+    private void RefreshAudioOutputs()
+    {
+        updatingAudio = true;
+        try
+        {
+            audioOutputs.Items.Clear();
+            var outputs = AudioOutput.List();
+            audioOutputs.Items.AddRange(outputs);
+            int index = Array.FindIndex(outputs, item => item.Id == preferences?.AudioParent);
+            if (index < 0 && preferences?.AudioParent is null && outputs.Length > 0)
+            {
+                index = 0;
+                devices?.Audio.SetParent(outputs[index].Id);
+            }
+            audioOutputs.SelectedIndex = index;
+            audioStatus.Text = index < 0 ? "Choose an available Windows playback device." :
+                "Audio plays on this Windows output and each enabled Show.";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            audioStatus.Text = "Windows playback devices are unavailable. Refresh to try again.";
+        }
+        finally { updatingAudio = false; }
+        UpdateDisconnectButton();
+    }
 
     private void RefreshChoices()
     {
@@ -274,6 +435,7 @@ internal sealed class HostWindow : Form
                 {
                     await next.StartAsync();
                     devices = next;
+                    RefreshAudioOutputs();
                 }
                 catch
                 {
@@ -507,15 +669,25 @@ internal sealed class HostWindow : Form
         return footer;
     }
 
-    private static TableLayoutPanel Section(TableLayoutPanel parent, string title)
+    private static TableLayoutPanel AddPage(TableLayoutPanel parent)
+    {
+        var page = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 1, Margin = Padding.Empty };
+        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        parent.Controls.Add(page);
+        return page;
+    }
+
+    private static TableLayoutPanel Section(TableLayoutPanel parent, string title, bool canvas = false)
     {
         var card = new TableLayoutPanel
         {
-            AutoSize = true, Dock = DockStyle.Top, ColumnCount = 1, BackColor = Card,
-            Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 10, 0, 0)
+            AutoSize = true, Dock = DockStyle.Top, ColumnCount = 1, BackColor = canvas ? Color.Transparent : Card,
+            Padding = canvas ? new Padding(0, 6, 0, 0) : new Padding(18, 14, 18, 14), Margin = new Padding(0, 12, 0, 0)
         };
         card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        card.Controls.Add(TextLabel(title, Ink, bottom: 4, bold: true));
+        var heading = TextLabel(title, Ink, bottom: 4, bold: true);
+        heading.Font = new Font("Segoe UI", 13F, FontStyle.Bold);
+        card.Controls.Add(heading);
         parent.Controls.Add(card);
         return card;
     }
@@ -543,11 +715,11 @@ internal sealed class HostWindow : Form
         {
             Text = text, Anchor = AnchorStyles.Left, AutoSize = true, Height = 34,
             MinimumSize = new Size(96, 34), FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? Mint : Surface, ForeColor = primary ? Color.FromArgb(13, 38, 33) : Ink,
+            BackColor = primary ? Mint : Surface, ForeColor = primary ? Color.FromArgb(30, 24, 50) : Ink,
             Margin = new Padding(0, 0, 10, 0), Padding = new Padding(8, 0, 8, 0)
         };
         button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(172, 248, 222) : Line;
+        button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(207, 198, 255) : Line;
         return button;
     }
 

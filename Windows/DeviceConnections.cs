@@ -11,10 +11,8 @@ using Microsoft.Extensions.Logging;
 
 namespace OpenDesk;
 
-internal sealed record ConnectedDevice(Guid Id, string Name, IPAddress Address, string Display, bool Live)
-{
-    public override string ToString() => $"{Name}  ·  {Address}  ·  {Display}" + (Live ? "" : "  ·  Waiting for video");
-}
+internal sealed record ConnectedDevice(Guid Id, string Name, IPAddress Address, string Display, bool Live, bool MirrorAudio,
+    bool AudioStreaming, bool TouchEnabled, Size DisplaySize, int DisplayedFps, int DrawDelayMs);
 
 internal sealed class DeviceConnections(NetworkChoice network, Func<IPAddress, Task<bool>> approve,
     Func<string?> manuallySharedDisplay, Func<bool> allowTouch, Func<StreamProfile> quality,
@@ -37,10 +35,28 @@ internal sealed class DeviceConnections(NetworkChoice network, Func<IPAddress, T
     private volatile bool ready;
     private volatile string? topologyError;
 
+    internal AudioMirror Audio { get; } = new(preferences);
+
+    internal void SetAudio(Guid id, bool enabled)
+    {
+        var viewer = active.Values.FirstOrDefault(item => item.Id == id);
+        if (viewer is not null) Audio.Enable(viewer.Preferences, enabled);
+    }
+
+    internal void SetTouch(Guid id, bool enabled)
+    {
+        var connection = active.Values.FirstOrDefault(item => item.Id == id);
+        if (connection is null) return;
+        connection.Preferences.TouchEnabled = enabled;
+        preferences.Save();
+    }
+
+    internal byte[]? Preview(Guid id) => active.Values.FirstOrDefault(item => item.Id == id)?.Stream.PreviewJpeg;
+
     internal bool IsUsing(string display) => active.Values.Any(item => item.Stream.DeviceName == display);
     internal string? TopologyError => topologyError;
     internal ConnectedDevice[] GetDevices() => active.OrderBy(entry => entry.Key)
-        .Select(entry => entry.Value.Snapshot()).ToArray();
+        .Select(entry => entry.Value.Snapshot(Audio)).ToArray();
 
     internal async Task StartAsync()
     {
@@ -163,7 +179,8 @@ internal sealed class DeviceConnections(NetworkChoice network, Func<IPAddress, T
                 return Results.Text(topologyError, statusCode: 503);
             }
             DisplayChoice display = lease.Display;
-            var stream = new ShareSession(network, display, quality(), port, peer, lease.Monitor, allowTouch, quality);
+            var stream = new ShareSession(network, display, quality(), port, peer, lease.Monitor,
+                () => allowTouch() && saved.TouchEnabled, quality, Audio, saved);
             var entry = new Connection(stream, deviceId, name, peer, lease.Monitor, saved);
             active[port] = entry;
             try
@@ -320,6 +337,7 @@ internal sealed class DeviceConnections(NetworkChoice network, Func<IPAddress, T
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             while (await timer.WaitForNextTickAsync(stopping.Token))
             {
+                Audio.PulseIfSilent();
                 if (!await approval.WaitAsync(0, stopping.Token))
                     continue;
                 try
@@ -370,6 +388,7 @@ internal sealed class DeviceConnections(NetworkChoice network, Func<IPAddress, T
         }
         finally
         {
+            Audio.Dispose();
             approval.Dispose();
             stopping.Dispose();
         }
@@ -387,7 +406,9 @@ internal sealed class DeviceConnections(NetworkChoice network, Func<IPAddress, T
         internal Point? Observed { get; set; }
         internal long LastActive { get; set; } = Environment.TickCount64;
 
-        internal ConnectedDevice Snapshot() => new(Id, name, Address,
-            Stream.DeviceName[(Stream.DeviceName.LastIndexOf('\\') + 1)..], Stream.Viewers > 0);
+        internal ConnectedDevice Snapshot(AudioMirror audio) => new(Id, name, Address,
+            Stream.DeviceName[(Stream.DeviceName.LastIndexOf('\\') + 1)..], Stream.Viewers > 0,
+            Preferences.MirrorAudio, audio.IsStreaming(Preferences), Preferences.TouchEnabled,
+            Stream.DisplaySize, Stream.DisplayedFps, Stream.DrawDelayMs);
     }
 }

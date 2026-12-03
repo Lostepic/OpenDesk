@@ -1,6 +1,11 @@
 "use strict";
 
-let [display, standbyDisplay] = document.querySelectorAll(".display-frame");
+let [display, standbyDisplay] = document.querySelectorAll("img.display-frame");
+const canvas = document.querySelector("#bitmap-frame");
+// The Android WebView can composite a decoded image directly. On these panels a
+// bitmaprenderer canvas introduces an extra presentation buffer.
+const android = navigator.userAgent.includes("OpenDeskAndroid/");
+let bitmapContext = !android && typeof createImageBitmap === "function" ? canvas.getContext("bitmaprenderer") : null;
 const indicator = document.querySelector(".connection");
 const statusLabel = document.querySelector("#status");
 const resolution = document.querySelector("#resolution");
@@ -13,7 +18,7 @@ const disconnect = document.querySelector("#disconnect");
 const revealControls = document.querySelector("#reveal-controls");
 const stage = document.querySelector("#stage");
 const viewer = document.documentElement;
-const android = navigator.userAgent.includes("OpenDeskAndroid/");
+
 let socket;
 let hideControls;
 const pointers = new Set();
@@ -38,12 +43,15 @@ if (android) {
 }
 
 function touchPoint(event, clamp) {
-  if (display.hidden || !display.naturalWidth)
+  const surface = bitmapContext ? canvas : display;
+  const nativeWidth = bitmapContext ? canvas.width : display.naturalWidth;
+  const nativeHeight = bitmapContext ? canvas.height : display.naturalHeight;
+  if (surface.hidden || !nativeWidth)
     return null;
-  const rect = display.getBoundingClientRect();
-  const scale = Math.min(rect.width / display.naturalWidth, rect.height / display.naturalHeight);
-  const width = display.naturalWidth * scale;
-  const height = display.naturalHeight * scale;
+  const rect = surface.getBoundingClientRect();
+  const scale = Math.min(rect.width / nativeWidth, rect.height / nativeHeight);
+  const width = nativeWidth * scale;
+  const height = nativeHeight * scale;
   if (!width || !height)
     return null;
   const x = (event.clientX - rect.left - (rect.width - width) / 2) / width;
@@ -51,6 +59,87 @@ function touchPoint(event, clamp) {
   if (!clamp && (x < 0 || x > 1 || y < 0 || y > 1))
     return null;
   return [x, y].map(value => Math.round(65535 * Math.max(0, Math.min(1, value))));
+}
+
+// The host sends 48 kHz stereo PCM16 in little-endian order. HTTP reads can split any sample.
+let audioSession;
+const enableSound = document.querySelector("#start-audio");
+enableSound.addEventListener("click", () => audioSession?.context.resume().catch(() => {}));
+window.addEventListener("pagehide", stopAudio);
+
+function stopAudio() {
+  window.OpenDeskAudio?.setEnabled(false);
+  const session = audioSession;
+  audioSession = undefined;
+  enableSound.hidden = true;
+  if (!session) return;
+  clearTimeout(session.retry);
+  session.request.abort();
+  session.context.close().catch(() => {});
+}
+
+function startAudio(key) {
+  if (window.OpenDeskAudio) {
+    window.OpenDeskAudio.setEnabled(true);
+    return;
+  }
+  stopAudio();
+  const context = new AudioContext({ latencyHint: "interactive" });
+  const session = { context, request: new AbortController() };
+  audioSession = session;
+  const refreshButton = () => {
+    if (audioSession === session) enableSound.hidden = context.state === "running";
+  };
+  context.onstatechange = refreshButton;
+  refreshButton();
+  context.resume().catch(refreshButton);
+  readAudio(key, session);
+}
+
+async function readAudio(key, session) {
+  const { context, request } = session;
+  const block = new Uint8Array(960 * 4);
+  const samples = new DataView(block.buffer);
+  let filled = 0;
+  let nextTime = 0;
+  try {
+    const response = await fetch("/audio", { method: "POST", headers: { "X-OpenDesk-Key": key },
+      signal: request.signal, cache: "no-store" });
+    if (!response.ok) throw new Error("Audio source unavailable");
+    const reader = response.body.getReader();
+    while (audioSession === session) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      for (let pos = 0; pos < value.length;) {
+        const count = Math.min(block.length - filled, value.length - pos);
+        block.set(value.subarray(pos, pos + count), filled);
+        pos += count;
+        filled += count;
+        if (filled < block.length) continue;
+        filled = 0;
+        const now = context.currentTime;
+        if (context.state !== "running" || nextTime > now + 0.09) continue;
+        const buffer = context.createBuffer(2, 960, 48000);
+        const left = buffer.getChannelData(0);
+        const right = buffer.getChannelData(1);
+        for (let frame = 0; frame < 960; frame++) {
+          left[frame] = samples.getInt16(frame * 4, true) / 32768;
+          right[frame] = samples.getInt16(frame * 4 + 2, true) / 32768;
+        }
+        if (nextTime < now + 0.005) nextTime = now + 0.025;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.start(nextTime);
+        nextTime += buffer.duration;
+      }
+    }
+  } catch {
+    // Device changes and Wi-Fi interruptions can end audio while video stays connected.
+  } finally {
+    if (audioSession === session)
+      session.retry = setTimeout(() => readAudio(key, session), 1500);
+  }
 }
 
 function startTouch(event) {
@@ -122,6 +211,7 @@ function showControls() {
 }
 
 function leaveAndroid(reason) {
+  stopAudio();
   const connection = socket;
   socket = undefined;
   connection?.close();
@@ -135,18 +225,22 @@ function show(state, status, title, message, reconnect = false) {
   statusLabel.textContent = status;
   if (state === "live") {
     notice.hidden = true;
-    display.hidden = false;
+    (bitmapContext ? canvas : display).hidden = false;
     return;
   }
   heading.textContent = title;
   detail.textContent = message;
   retry.hidden = !reconnect;
   notice.hidden = false;
+  canvas.hidden = true;
   display.hidden = true;
   resolution.hidden = true;
 }
 
 function releaseFrame() {
+  stopAudio();
+  canvas.hidden = true;
+  bitmapContext?.transferFromImageBitmap(null);
   pointers.clear();
   pendingTouches.length = 0;
   for (const frame of [display, standbyDisplay]) {
@@ -172,7 +266,7 @@ function connect() {
   }
 
   show("connecting", "Connecting", "Connecting to your PC", "Waiting for the first frame.");
-  const connection = new WebSocket(`wss://${location.host}/stream`);
+  const connection = new WebSocket(`wss://${location.host}/stream?v=3`);
   socket = connection;
   let receiveTimeout;
   const expectFrame = () => {
@@ -183,21 +277,83 @@ function connect() {
   connection.addEventListener("open", () => connection.send(key));
   let pendingFrame;
   let decoding = false;
+  let displayed = 0;
+  let ordinal = 0;
+  let latestDrawn = 0;
+  let drawScheduled = false;
+  let sampledOrdinal = 0;
+  let sampledAt = -1000;
+  function acknowledge() {
+    let feedback = `1 ${displayed}`;
+    if (sampledOrdinal) {
+      feedback += ` ${sampledOrdinal} ${Math.max(0, Math.round(performance.now() - sampledAt))}`;
+      sampledOrdinal = 0;
+    }
+    connection.send(feedback);
+  }
+  function present(width, height, drawnOrdinal) {
+    displayed++;
+    if (indicator.dataset.state !== "live")
+      show("live", "Live");
+    (bitmapContext ? canvas : display).hidden = false;
+    const dimensions = `${width} × ${height}`;
+    if (resolution.textContent !== dimensions) resolution.textContent = dimensions;
+    resolution.hidden = false;
+    latestDrawn = drawnOrdinal;
+    if (!drawScheduled && performance.now() - sampledAt >= 250) {
+      drawScheduled = true;
+      requestAnimationFrame(() => {
+        drawScheduled = false;
+        if (socket !== connection || document.hidden) return;
+        // Count the image current at this rendering opportunity even if decoding replaced it.
+        sampledOrdinal = latestDrawn;
+        sampledAt = performance.now();
+      });
+    }
+  }
   connection.addEventListener("message", async ({ data }) => {
     if (socket !== connection)
       return;
     expectFrame();
+    if (data === "still") {
+      ordinal++;
+      acknowledge();
+      return;
+    }
+    if (android && data === "audio-on") startAudio(key);
+    if (android && data === "audio-off") stopAudio();
     if (!(data instanceof Blob))
       return;
 
-    pendingFrame = data;
-    connection.send("1");
+    pendingFrame = { jpeg: data, frameOrdinal: ++ordinal };
+    acknowledge();
     if (decoding)
       return;
     decoding = true;
     while (pendingFrame && socket === connection && connection.readyState === WebSocket.OPEN) {
-      const nextUrl = URL.createObjectURL(new Blob([pendingFrame], { type: "image/jpeg" }));
+      const { jpeg, frameOrdinal } = pendingFrame;
       pendingFrame = null;
+      if (bitmapContext) {
+        let bitmap;
+        try {
+          bitmap = await createImageBitmap(jpeg);
+          if (socket !== connection || connection.readyState !== WebSocket.OPEN) return;
+          const width = bitmap.width;
+          const height = bitmap.height;
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          bitmapContext.transferFromImageBitmap(bitmap);
+          present(width, height, frameOrdinal);
+          continue;
+        } catch {
+          if (socket !== connection || connection.readyState !== WebSocket.OPEN) return;
+          bitmapContext = null;
+          canvas.hidden = true;
+        } finally {
+          bitmap?.close();
+        }
+      }
+      const nextUrl = URL.createObjectURL(jpeg.slice(0, jpeg.size, "image/jpeg"));
       const nextDisplay = standbyDisplay;
       nextDisplay.src = nextUrl;
       try {
@@ -210,14 +366,7 @@ function connect() {
         display.hidden = true;
         standbyDisplay = display;
         display = nextDisplay;
-        if (indicator.dataset.state !== "live")
-          show("live", "Live");
-        else
-          display.hidden = false;
-        const dimensions = `${display.naturalWidth} × ${display.naturalHeight}`;
-        if (resolution.textContent !== dimensions)
-          resolution.textContent = dimensions;
-        resolution.hidden = false;
+        present(display.naturalWidth, display.naturalHeight, frameOrdinal);
       } catch {
         connection.close();
       } finally {
