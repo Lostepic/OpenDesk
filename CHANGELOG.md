@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 — 3 December 2026
+
+- Added the OpenDesk logo to the Windows dashboard, taskbar and executable, and to the Android viewer’s launcher icon.
+
 ## 0.9.0 — 3 December 2026
 
 - Select either connected display from a live preview of its desktop. View decoded FPS and estimated draw delay, and choose touch and audio separately for each paired device.

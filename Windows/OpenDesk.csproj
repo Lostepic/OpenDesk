@@ -3,10 +3,11 @@
     <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>AppIcon.ico</ApplicationIcon>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.9.0</Version>
+    <Version>0.9.1</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyTitle>OpenDesk</AssemblyTitle>
     <Description>Share a Windows display with a browser on your local network.</Description>
@@ -16,5 +17,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <None Update="licenses/NAudio.txt" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <EmbeddedResource Include="Viewer/*" />
+    <EmbeddedResource Include="AppIcon.ico" LogicalName="OpenDesk.AppIcon.ico" />
   </ItemGroup>
 </Project>

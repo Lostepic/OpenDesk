@@ -1,12 +1,12 @@
-# OpenDesk
+# <img src="docs/images/opendesk-logo.svg" width="44" height="44" align="middle" alt=""> OpenDesk
 
 **Use your Android devices as extra Windows screens, with touch and optional stereo audio.**
 
-![License](https://img.shields.io/badge/license-MIT-2ea44f) ![Windows](https://img.shields.io/badge/host-Windows%2010%2F11-0078d4) ![Android](https://img.shields.io/badge/viewer-Android%208%2B-3ddc84) [![Release v0.9.0](https://img.shields.io/badge/release-v0.9.0-2ea44f)](https://github.com/Lostepic/OpenDesk/releases/tag/v0.9.0)
+![License](https://img.shields.io/badge/license-MIT-2ea44f) ![Windows](https://img.shields.io/badge/host-Windows%2010%2F11-0078d4) ![Android](https://img.shields.io/badge/viewer-Android%208%2B-3ddc84) [![Release v0.9.1](https://img.shields.io/badge/release-v0.9.1-2ea44f)](https://github.com/Lostepic/OpenDesk/releases/tag/v0.9.1)
 
 OpenDesk extends your Windows desktop to Android devices over your local network. It is free, open source, and works without an account or cloud service. The Windows host uses the separately installed open-source Virtual Display Driver to create up to two independent displays.
 
-![OpenDesk 0.9.0 Windows dashboard with live previews of a Show 5 and a Show 8 using sample desktops](https://raw.githubusercontent.com/Lostepic/OpenDesk/b0d98ef7aa0319820010612d66f6bf6b77eb6657/docs/images/windows-host.png)
+![OpenDesk 0.9.1 Windows dashboard with a Show 5 and a Show 8 displaying sample desktops](docs/images/windows-host-0.9.1.png)
 
 ## Why OpenDesk?
 
@@ -14,16 +14,16 @@ I wanted to extend my Windows desktop onto my Echo Show devices, which I had fla
 
 ## Downloads
 
-**OpenDesk 0.9.0**
+**OpenDesk 0.9.1**
 
 | Device | Download |
 | --- | --- |
-| Windows PC (x64) | [Windows host ZIP](https://github.com/Lostepic/OpenDesk/releases/download/v0.9.0/OpenDesk-0.9.0-win-x64.zip) |
-| Echo Show running Android or another Android 8.0+ device | [Android viewer APK](https://github.com/Lostepic/OpenDesk/releases/download/v0.9.0/OpenDesk-Viewer-0.9.0.apk) |
+| Windows PC (x64) | [Windows host ZIP](https://github.com/Lostepic/OpenDesk/releases/download/v0.9.1/OpenDesk-0.9.1-win-x64.zip) |
+| Echo Show running Android or another Android 8.0+ device | [Android viewer APK](https://github.com/Lostepic/OpenDesk/releases/download/v0.9.1/OpenDesk-Viewer-0.9.1.apk) |
 
 Extract the ZIP and launch **OpenDesk.exe**. Install the same APK on each Android display. The Windows host includes its .NET runtime. Extended displays also require the separate [Virtual Display Driver](#virtual-display-driver).
 
-[Release notes](https://github.com/Lostepic/OpenDesk/releases/tag/v0.9.0) · [Changelog](CHANGELOG.md)
+[Release notes](https://github.com/Lostepic/OpenDesk/releases/tag/v0.9.1) · [Changelog](CHANGELOG.md)
 
 ## Features
 
@@ -42,7 +42,7 @@ Select a display card to see its stream and change its audio or touch settings. 
 
 **Draw delay** estimates the time from the start of Windows capture to the Android viewer’s next rendering opportunity after decoding the image. It includes encoding, transmission, decoding and the feedback packet’s return trip. Physical panel scanout adds further delay. The value clears when the viewer stops drawing fresh frames.
 
-![Selectable Echo Show cards with example desktop previews](https://raw.githubusercontent.com/Lostepic/OpenDesk/b0d98ef7aa0319820010612d66f6bf6b77eb6657/docs/images/connected-devices.png)
+![Selectable Echo Show cards with example desktop previews](docs/images/connected-devices-0.9.1.png)
 
 ## Getting started
 
@@ -55,7 +55,7 @@ The host and viewers need to be on the same local subnet. Allow the host on a Pr
 
 ### Play PC audio on the Shows
 
-With the 0.9.0 host and viewer, choose the speakers, headphones or HDMI output your apps play through under **Connection → Audio mirroring → Parent playback device**. Under **Displays**, select a Show and tick **Mirror PC audio on this display**. Repeat for the second Show. Clear either checkbox to stop sound on that device. OpenDesk remembers the parent and each paired Show’s choice.
+On OpenDesk 0.9.0 or later, choose the speakers, headphones or HDMI output your apps play through under **Connection → Audio mirroring → Parent playback device**. Under **Displays**, select a Show and tick **Mirror PC audio on this display**. Repeat for the second Show. Clear either checkbox to stop sound on that device. OpenDesk remembers the parent and each paired Show’s choice.
 
 Windows continues playing locally. OpenDesk copies the selected output’s shared-mode mix once and sends 48 kHz stereo audio over each enabled viewer’s encrypted session. The Show’s media volume controls its speaker level. The Android viewer uses the native low-latency audio output and skips stale packets after Wi-Fi stalls. There is still a delay relative to the local speakers. If you unplug or change the Windows output, click **Refresh outputs** and select the device you want to copy.
 

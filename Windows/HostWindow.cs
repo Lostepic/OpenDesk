@@ -15,6 +15,8 @@ internal sealed class HostWindow : Form
     private static readonly Color Line = Color.FromArgb(62, 66, 83);
     private const string RepositoryUrl = "https://github.com/Lostepic/OpenDesk";
 
+    private readonly Icon appIcon = new(typeof(HostWindow), "AppIcon.ico");
+    private Icon? windowIcon;
     private readonly ComboBox displays = Picker("Display");
     private readonly ComboBox networks = Picker("Network adapter");
     private readonly ComboBox profiles = Picker("Stream quality");
@@ -95,9 +97,7 @@ internal sealed class HostWindow : Form
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         scroll.Controls.Add(body);
         layout.Controls.Add(CreateFooter(), 0, 1);
-        var title = TextLabel("OpenDesk", Ink);
-        title.Font = new Font("Segoe UI", 27F, FontStyle.Bold);
-        body.Controls.Add(title);
+        body.Controls.Add(CreateHeader());
         deviceStatus.Margin = new Padding(2, 1, 0, 12);
         body.Controls.Add(deviceStatus);
         var displaysTab = ActionButton("Displays");
@@ -615,6 +615,27 @@ internal sealed class HostWindow : Form
         base.OnFormClosing(e);
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        SetWindowIcon();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        SetWindowIcon();
+    }
+
+    private void SetWindowIcon()
+    {
+        int edge = LogicalToDeviceUnits(32);
+        var previous = windowIcon;
+        windowIcon = new Icon(appIcon, edge, edge);
+        Icon = windowIcon;
+        previous?.Dispose();
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
@@ -623,6 +644,11 @@ internal sealed class HostWindow : Form
             timer.Dispose();
         }
         base.Dispose(disposing);
+        if (disposing)
+        {
+            windowIcon?.Dispose();
+            appIcon.Dispose();
+        }
     }
 
     private static ComboBox Picker(string name) => new()
@@ -631,6 +657,36 @@ internal sealed class HostWindow : Form
         BackColor = Surface, ForeColor = Ink, FlatStyle = FlatStyle.Flat,
         Margin = new Padding(0, 4, 10, 0)
     };
+
+    private Control CreateHeader()
+    {
+        var row = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false, Margin = Padding.Empty
+        };
+        var mark = new PictureBox
+        {
+            Size = new Size(48, 48), Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 10, 0),
+            SizeMode = PictureBoxSizeMode.Zoom, TabStop = false
+        };
+        void SetHeaderImage()
+        {
+            using var frame = new Icon(appIcon, mark.ClientSize);
+            var previous = mark.Image;
+            mark.Image = frame.ToBitmap();
+            previous?.Dispose();
+        }
+        SetHeaderImage();
+        mark.SizeChanged += (_, _) => SetHeaderImage();
+        mark.Disposed += (_, _) => mark.Image?.Dispose();
+        var title = TextLabel("OpenDesk", Ink);
+        title.Font = new Font("Segoe UI", 27F, FontStyle.Bold);
+        title.Anchor = AnchorStyles.Left;
+        row.Controls.Add(mark);
+        row.Controls.Add(title);
+        return row;
+    }
 
     private Control CreateFooter()
     {

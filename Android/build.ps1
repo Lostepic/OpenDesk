@@ -13,7 +13,7 @@ $project = Split-Path $PSScriptRoot
 $buildRoot = (New-Item -ItemType Directory -Force (Join-Path $project 'obj\android')).FullName
 $build = (New-Item -ItemType Directory (Join-Path $buildRoot ([Guid]::NewGuid().ToString()))).FullName
 $dist = (New-Item -ItemType Directory -Force (Join-Path $project 'dist')).FullName
-$output = Join-Path $dist 'OpenDesk-Viewer-0.9.0.apk'
+$output = Join-Path $dist 'OpenDesk-Viewer-0.9.1.apk'
 
 function Invoke-BuildTool([string]$binary, [string[]]$arguments) {
     & $binary @arguments
